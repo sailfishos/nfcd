@@ -76,12 +76,14 @@ typedef struct nfc_adapter_class {
         const NfcAdapterParam* const* params, /* NULL terminated list */
         gboolean reset); /* Reset all params that are not being set */
 
+    /* Since 1.2.9 */
+    void (*handle_power)(NfcAdapter* adapter);
+
     /* Padding for future expansion */
     void (*_reserved1)(void);
     void (*_reserved2)(void);
     void (*_reserved3)(void);
     void (*_reserved4)(void);
-    void (*_reserved5)(void);
 } NfcAdapterClass;
 
 #define NFC_ADAPTER_CLASS(klass) G_TYPE_CHECK_CLASS_CAST((klass), \
