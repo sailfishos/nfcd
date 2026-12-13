@@ -112,6 +112,7 @@ typedef struct test_adapter {
     gboolean fail_mode_request;
     gboolean mode_request_pending;
     NFC_MODE mode_requested;
+    int power_handled;
     const NFC_ADAPTER_PARAM* params;
 } TestAdapter;
 
@@ -243,6 +244,17 @@ test_adapter_list_params(
 
 static
 void
+test_adapter_handle_power(
+    NfcAdapter* adapter)
+{
+    TestAdapter* self = TEST_ADAPTER(adapter);
+
+    self->power_handled++;
+    NFC_ADAPTER_CLASS(test_adapter_parent_class)->handle_power(adapter);
+}
+
+static
+void
 test_adapter_init(
     TestAdapter* self)
 {
@@ -258,6 +270,7 @@ test_adapter_class_init(
     klass->submit_mode_request = test_adapter_submit_mode_request;
     klass->cancel_mode_request = test_adapter_cancel_mode_request;
     klass->list_params = test_adapter_list_params;
+    klass->handle_power = test_adapter_handle_power;
 }
 
 /*==========================================================================*
@@ -593,12 +606,15 @@ test_power(
     test->fail_power_request = TRUE;
     g_assert_false(adapter->power_requested);
     nfc_adapter_request_power(adapter, TRUE);
+    g_assert_cmpint(test->power_handled, == ,1);
     g_assert_true(adapter->power_requested);
     g_assert_cmpint(power_requested_count, == ,1);
+    test->power_handled = 0;
     power_requested_count = 0;
 
     /* Second time it has no effect */
     nfc_adapter_request_power(adapter, TRUE);
+    g_assert_cmpint(test->power_handled, == ,0);
     g_assert_false(power_requested_count);
 
     /* No request is actually submitted because it's not enabled */
@@ -619,8 +635,10 @@ test_power(
     nfc_adapter_request_power(adapter, FALSE);
     test->fail_power_request = FALSE;
     g_assert_false(test->power_request_pending);
+    g_assert_cmpint(test->power_handled, == ,1);
     g_assert_cmpint(powered_changed_count, == ,0);
     g_assert_cmpint(power_requested_count, == ,1);
+    test->power_handled = 0;
     power_requested_count = 0;
 
     /* Fail power-on */
@@ -630,9 +648,11 @@ test_power(
     test_adapter_fail_power_request(test);
     g_assert_cmpint(power_requested_count, == ,1);
     g_assert_false(test->power_request_pending);
+    g_assert_cmpint(test->power_handled, == ,1);
     g_assert_false(adapter->powered);        /* Not powered */
     g_assert_true(adapter->power_requested); /* but still requested */
     g_assert_cmpint(powered_changed_count, == ,0);
+    test->power_handled = 0;
     power_requested_count = 0;
 
     /* Simulate successful power-on */
@@ -646,17 +666,22 @@ test_power(
     /* But the power state does chage this time */
     test_adapter_complete_power_request(test);
     g_assert_true(adapter->powered);
+    g_assert_cmpint(test->power_handled, == ,1);
     g_assert_cmpint(powered_changed_count, == ,1);
+    test->power_handled = 0;
     powered_changed_count = 0;
 
     /* Unsolicited power changes */
     nfc_adapter_power_notify(adapter, TRUE, FALSE);
     g_assert_cmpint(powered_changed_count, == ,0);
     nfc_adapter_power_notify(adapter, FALSE, FALSE);
+    g_assert_cmpint(test->power_handled, == ,1);
     g_assert_cmpint(powered_changed_count, == ,1);
     nfc_adapter_power_notify(adapter, TRUE, FALSE);
+    g_assert_cmpint(test->power_handled, == ,2);
     g_assert_cmpint(power_requested_count, == ,0);
     g_assert_cmpint(powered_changed_count, == ,2);
+    test->power_handled = 0;
     powered_changed_count = 0;
 
     /* Power-off with active mode change request pending */
@@ -667,25 +692,33 @@ test_power(
     nfc_adapter_request_power(adapter, FALSE);
     g_assert_false(test->mode_request_pending); /* Canceled */
     g_assert_true(adapter->powered);
+    g_assert_cmpint(test->power_handled, == ,1);
     g_assert_cmpint(powered_changed_count, == ,0);
     g_assert_cmpint(power_requested_count, == ,1);
+    test->power_handled = 0;
     power_requested_count = 0;
 
     test_adapter_complete_power_request(test);
     g_assert_false(adapter->powered);
+    g_assert_cmpint(test->power_handled, == ,1);
     g_assert_cmpint(power_requested_count, == ,0);
     g_assert_cmpint(powered_changed_count, == ,1);
+    test->power_handled = 0;
     powered_changed_count = 0;
 
     /* Cancel power-on in progress */
     nfc_adapter_request_power(adapter, TRUE);
+    g_assert_cmpint(test->power_handled, == ,1);
     g_assert_cmpint(powered_changed_count, == ,0);
     g_assert_cmpint(power_requested_count, == ,1);
+    test->power_handled = 0;
     power_requested_count = 0;
 
     nfc_adapter_request_power(adapter, FALSE);
+    g_assert_cmpint(test->power_handled, == ,1);
     g_assert_cmpint(powered_changed_count, == ,0);
     g_assert_cmpint(power_requested_count, == ,1);
+    test->power_handled = 0;
     power_requested_count = 0;
 
     /* Disable won't do anything (power-off is already pending */

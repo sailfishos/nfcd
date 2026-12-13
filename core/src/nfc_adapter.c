@@ -194,10 +194,18 @@ nfc_adapter_emit_pending_signals(
     if (priv->pending_signals) {
         int sig;
 
+        /* Allow derived class to react to the power switch */
+        if (priv->pending_signals &
+            ((1 << SIGNAL_POWERED) |
+             (1 << SIGNAL_POWER_REQUESTED))) {
+            GET_THIS_CLASS(self)->handle_power(self);
+        }
+
         /* Handlers could drops their references to us */
         nfc_adapter_ref(self);
         for (sig = 0; priv->pending_signals && sig < SIGNAL_COUNT; sig++) {
             const guint32 signal_bit = (1 << sig);
+
             if (priv->pending_signals & signal_bit) {
                 priv->pending_signals &= ~signal_bit;
                 g_signal_emit(self, nfc_adapter_signals[sig], 0);
@@ -1442,6 +1450,13 @@ nfc_adapter_set_allowed_techs(
  *==========================================================================*/
 
 static
+void
+nfc_adapter_default_noop(
+    NfcAdapter* self)
+{
+}
+
+static
 gboolean
 nfc_adapter_default_submit_power_request(
     NfcAdapter* self,
@@ -1457,13 +1472,6 @@ nfc_adapter_default_submit_mode_request(
     NFC_MODE mode)
 {
     return FALSE;
-}
-
-static
-void
-nfc_adapter_default_cancel_request(
-    NfcAdapter* self)
-{
 }
 
 static
@@ -1611,14 +1619,15 @@ nfc_adapter_class_init(
     object_class->dispose = nfc_adapter_dispose;
     object_class->finalize = nfc_adapter_finalize;
     klass->submit_power_request = nfc_adapter_default_submit_power_request;
-    klass->cancel_power_request = nfc_adapter_default_cancel_request;
+    klass->cancel_power_request = nfc_adapter_default_noop;
     klass->submit_mode_request = nfc_adapter_default_submit_mode_request;
-    klass->cancel_mode_request = nfc_adapter_default_cancel_request;
+    klass->cancel_mode_request = nfc_adapter_default_noop;
     klass->get_supported_techs = nfc_adapter_default_get_supported_techs;
     klass->set_allowed_techs = nfc_adapter_default_set_allowed_techs;
     klass->list_params = nfc_adapter_default_list_params;
     klass->get_param = nfc_adapter_default_get_param;
     klass->set_params = nfc_adapter_default_set_params;
+    klass->handle_power = nfc_adapter_default_noop;
 
     NEW_SIGNAL(ENABLED_CHANGED, type);
     NEW_SIGNAL(POWERED, type);
