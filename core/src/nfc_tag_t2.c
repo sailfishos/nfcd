@@ -1,4 +1,5 @@
 /*
+ * Copyright (C) 2026 Jolla Mobile Ltd
  * Copyright (C) 2018-2023 Slava Monich <slava@monich.com>
  * Copyright (C) 2018-2022 Jolla Ltd.
  * Copyright (C) 2020 Open Mobile Platform LLC.
@@ -403,9 +404,7 @@ nfc_tag_t2_read_data_free(
     if (read->destroy) {
         read->destroy(read->user_data);
     }
-    if (read->complete_id) {
-        g_source_remove(read->complete_id);
-    }
+    gutil_source_remove(read->complete_id);
     g_free(read->buffer);
     gutil_slice_free(read);
 }
