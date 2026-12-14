@@ -269,7 +269,8 @@ $(COVERAGE_DBUS_HANDLERS_BUILD_DIR):
 
 CC = $(CROSS_COMPILE)gcc
 LD = $(CC)
-WARNINGS = -Wall -Wstrict-aliasing -Wunused-result
+WARNINGS = -Wall -Wstrict-aliasing -Wunused-result \
+  -Wcast-function-type -Wimplicit-fallthrough
 INCLUDES = -I. -I../core/include -I$(GEN_DIR)
 FULL_CFLAGS = -fPIC -g $(CFLAGS) $(DEFINES) $(WARNINGS) $(INCLUDES) \
   -DGLIB_VERSION_MAX_ALLOWED=GLIB_VERSION_2_38 \
