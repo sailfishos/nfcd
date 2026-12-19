@@ -1,6 +1,6 @@
 Name: nfcd
 
-Version: 1.2.9
+Version: 1.2.10
 Release: 0
 Summary: NFC daemon
 License: BSD
