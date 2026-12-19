@@ -197,6 +197,7 @@ nfc_adapter_emit_pending_signals(
         /* Allow derived class to react to the power switch */
         if (priv->pending_signals &
             ((1 << SIGNAL_POWERED) |
+             (1 << SIGNAL_POWER_BUSY) |
              (1 << SIGNAL_POWER_REQUESTED))) {
             GET_THIS_CLASS(self)->handle_power(self);
         }
