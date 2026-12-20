@@ -629,6 +629,8 @@ test_power(
     nfc_adapter_set_enabled(adapter, FALSE);
     nfc_adapter_set_enabled(adapter, TRUE);
     g_assert(test->power_request_pending);
+    g_assert_cmpint(test->power_handled, == ,1);
+    test->power_handled = 0;
 
     /* Cancel power-on (and fail the power-off request) */
     test->fail_power_request = TRUE;
@@ -644,11 +646,12 @@ test_power(
     /* Fail power-on */
     nfc_adapter_request_power(adapter, TRUE);
     g_assert_cmpint(power_requested_count, == ,1);
+    g_assert_cmpint(test->power_handled, == ,1);
     nfc_adapter_power_notify(adapter, FALSE, FALSE); /* Ignored */
     test_adapter_fail_power_request(test);
     g_assert_cmpint(power_requested_count, == ,1);
     g_assert_false(test->power_request_pending);
-    g_assert_cmpint(test->power_handled, == ,1);
+    g_assert_cmpint(test->power_handled, == ,2);
     g_assert_false(adapter->powered);        /* Not powered */
     g_assert_true(adapter->power_requested); /* but still requested */
     g_assert_cmpint(powered_changed_count, == ,0);
@@ -666,7 +669,7 @@ test_power(
     /* But the power state does chage this time */
     test_adapter_complete_power_request(test);
     g_assert_true(adapter->powered);
-    g_assert_cmpint(test->power_handled, == ,1);
+    g_assert_cmpint(test->power_handled, == ,2);
     g_assert_cmpint(powered_changed_count, == ,1);
     test->power_handled = 0;
     powered_changed_count = 0;
@@ -728,6 +731,107 @@ test_power(
     /* nfc_adapter_dispose will cancel the last power request */
     nfc_adapter_remove_all_handlers(adapter, id);
     nfc_adapter_unref(adapter);
+}
+
+/*==========================================================================*
+ * power_busy
+ *==========================================================================*/
+
+static
+void
+test_power_busy(
+    void)
+{
+    TestAdapter* test = test_adapter_new();
+    NfcAdapter* adapter = &test->adapter;
+    int changes = 0;
+    gulong id = nfc_adapter_add_power_busy_handler(adapter,
+        test_adapter_inc, &changes);
+
+    g_assert_false(nfc_adapter_power_busy(NULL));
+    g_assert(!nfc_adapter_add_power_busy_handler(NULL, test_adapter_inc, NULL));
+    g_assert(!nfc_adapter_add_power_busy_handler(adapter, NULL, NULL));
+    g_assert_false(nfc_adapter_power_busy(adapter));
+    nfc_adapter_set_enabled(adapter, TRUE);
+    nfc_adapter_request_power(adapter, TRUE);
+    g_assert_true(nfc_adapter_power_busy(adapter));
+    g_assert_cmpint(changes, == ,1);
+
+    /* Repeated requests and unsolicited notifications aren't busy changes. */
+    nfc_adapter_request_power(adapter, TRUE);
+    nfc_adapter_power_notify(adapter, FALSE, FALSE);
+    g_assert_cmpint(changes, == ,1);
+
+    /* Replacing a pending open with a close keeps the adapter busy. */
+    nfc_adapter_request_power(adapter, FALSE);
+    g_assert_true(nfc_adapter_power_busy(adapter));
+    g_assert_cmpint(changes, == ,1);
+    test_adapter_complete_power_request(test);
+    g_assert_false(nfc_adapter_power_busy(adapter));
+    g_assert_cmpint(changes, == ,2);
+    nfc_adapter_power_notify(adapter, FALSE, TRUE);
+    g_assert_cmpint(changes, == ,2);
+
+    /* A powered adapter with no pending request isn't busy. */
+    nfc_adapter_request_power(adapter, TRUE);
+    test_adapter_complete_power_request(test);
+    g_assert_true(adapter->powered);
+    g_assert_false(nfc_adapter_power_busy(adapter));
+    g_assert_cmpint(changes, == ,4);
+    nfc_adapter_request_power(adapter, FALSE);
+    test_adapter_complete_power_request(test);
+    g_assert_cmpint(changes, == ,6);
+
+    /* A rejected submission never becomes observably busy. */
+    test->fail_power_request = TRUE;
+    nfc_adapter_request_power(adapter, TRUE);
+    g_assert_false(nfc_adapter_power_busy(adapter));
+    g_assert_cmpint(changes, == ,6);
+    test->fail_power_request = FALSE;
+    nfc_adapter_request_power(adapter, TRUE);
+    g_assert_true(nfc_adapter_power_busy(adapter));
+    test->fail_power_request = TRUE;
+    nfc_adapter_request_power(adapter, FALSE);
+    g_assert_false(nfc_adapter_power_busy(adapter));
+    g_assert_cmpint(changes, == ,8);
+
+    nfc_adapter_remove_handler(adapter, id);
+    nfc_adapter_unref(adapter);
+}
+
+/*==========================================================================*
+ * power_notify_lifetime
+ *==========================================================================*/
+
+/* The original owner may release the adapter from the powered handler. */
+static
+void
+test_power_notify_release(
+    NfcAdapter* adapter,
+    void* data)
+{
+    nfc_adapter_unref(adapter);
+}
+
+static
+void
+test_power_notify_lifetime(
+    void)
+{
+    NfcAdapter* adapter = &test_adapter_new()->adapter;
+    gpointer weak = adapter;
+    int notified = 0;
+
+    nfc_adapter_set_enabled(adapter, TRUE);
+    nfc_adapter_request_power(adapter, TRUE);
+    g_assert_true(nfc_adapter_power_busy(adapter));
+    g_object_add_weak_pointer(G_OBJECT(adapter), &weak);
+    nfc_adapter_add_powered_changed_handler(adapter,
+        test_power_notify_release, NULL);
+    nfc_adapter_add_power_busy_handler(adapter, test_adapter_inc, &notified);
+    nfc_adapter_power_notify(adapter, TRUE, TRUE);
+    g_assert_cmpint(notified, == ,1);
+    g_assert_null(weak);
 }
 
 /*==========================================================================*
@@ -1168,99 +1272,6 @@ test_host(
     nfc_adapter_remove_all_handlers(adapter, id);
     nfc_adapter_unref(adapter);
     nfc_initiator_unref(initiator);
-}
-
-static
-void
-test_power_busy(
-    void)
-{
-    TestAdapter* test = test_adapter_new();
-    NfcAdapter* adapter = &test->adapter;
-    int changes = 0;
-    gulong id = nfc_adapter_add_power_busy_handler(adapter,
-        test_adapter_inc, &changes);
-
-    g_assert_false(nfc_adapter_power_busy(NULL));
-    g_assert(!nfc_adapter_add_power_busy_handler(NULL, test_adapter_inc, NULL));
-    g_assert(!nfc_adapter_add_power_busy_handler(adapter, NULL, NULL));
-    g_assert_false(nfc_adapter_power_busy(adapter));
-    nfc_adapter_set_enabled(adapter, TRUE);
-    nfc_adapter_request_power(adapter, TRUE);
-    g_assert_true(nfc_adapter_power_busy(adapter));
-    g_assert_cmpint(changes, == ,1);
-
-    /* Repeated requests and unsolicited notifications aren't busy changes. */
-    nfc_adapter_request_power(adapter, TRUE);
-    nfc_adapter_power_notify(adapter, FALSE, FALSE);
-    g_assert_cmpint(changes, == ,1);
-
-    /* Replacing a pending open with a close keeps the adapter busy. */
-    nfc_adapter_request_power(adapter, FALSE);
-    g_assert_true(nfc_adapter_power_busy(adapter));
-    g_assert_cmpint(changes, == ,1);
-    test_adapter_complete_power_request(test);
-    g_assert_false(nfc_adapter_power_busy(adapter));
-    g_assert_cmpint(changes, == ,2);
-    nfc_adapter_power_notify(adapter, FALSE, TRUE);
-    g_assert_cmpint(changes, == ,2);
-
-    /* A powered adapter with no pending request isn't busy. */
-    nfc_adapter_request_power(adapter, TRUE);
-    test_adapter_complete_power_request(test);
-    g_assert_true(adapter->powered);
-    g_assert_false(nfc_adapter_power_busy(adapter));
-    g_assert_cmpint(changes, == ,4);
-    nfc_adapter_request_power(adapter, FALSE);
-    test_adapter_complete_power_request(test);
-    g_assert_cmpint(changes, == ,6);
-
-    /* A rejected submission never becomes observably busy. */
-    test->fail_power_request = TRUE;
-    nfc_adapter_request_power(adapter, TRUE);
-    g_assert_false(nfc_adapter_power_busy(adapter));
-    g_assert_cmpint(changes, == ,6);
-    test->fail_power_request = FALSE;
-    nfc_adapter_request_power(adapter, TRUE);
-    g_assert_true(nfc_adapter_power_busy(adapter));
-    test->fail_power_request = TRUE;
-    nfc_adapter_request_power(adapter, FALSE);
-    g_assert_false(nfc_adapter_power_busy(adapter));
-    g_assert_cmpint(changes, == ,8);
-
-    nfc_adapter_remove_handler(adapter, id);
-    nfc_adapter_unref(adapter);
-}
-
-/* The original owner may release the adapter from the powered handler. */
-static
-void
-test_power_notify_release(
-    NfcAdapter* adapter,
-    void* data)
-{
-    nfc_adapter_unref(adapter);
-}
-
-static
-void
-test_power_notify_lifetime(
-    void)
-{
-    NfcAdapter* adapter = &test_adapter_new()->adapter;
-    gpointer weak = adapter;
-    int notified = 0;
-
-    nfc_adapter_set_enabled(adapter, TRUE);
-    nfc_adapter_request_power(adapter, TRUE);
-    g_assert_true(nfc_adapter_power_busy(adapter));
-    g_object_add_weak_pointer(G_OBJECT(adapter), &weak);
-    nfc_adapter_add_powered_changed_handler(adapter,
-        test_power_notify_release, NULL);
-    nfc_adapter_add_power_busy_handler(adapter, test_adapter_inc, &notified);
-    nfc_adapter_power_notify(adapter, TRUE, TRUE);
-    g_assert_cmpint(notified, == ,1);
-    g_assert_null(weak);
 }
 
 /*==========================================================================*
