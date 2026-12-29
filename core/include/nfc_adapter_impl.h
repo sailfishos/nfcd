@@ -122,6 +122,12 @@ nfc_adapter_param_list_merge(
     G_GNUC_NULL_TERMINATED
     NFCD_EXPORT;
 
+void
+nfc_adapter_power_busy_notify(
+    NfcAdapter* adapter,
+    int change) /* Since 1.2.12 */
+    NFCD_EXPORT;
+
 G_END_DECLS
 
 #endif /* NFC_ADAPTER_IMPL_H */

@@ -82,6 +82,7 @@ struct nfc_adapter_priv {
     gboolean mode_pending;
     gboolean power_submitted;
     gboolean power_pending;
+    int ext_power_busy;
     NFC_ADAPTER_PARAM* supported_params;
     gboolean t4_ndef;
     GQueue param_requests;
@@ -370,13 +371,26 @@ nfc_adapter_update_presence(
 
 static
 void
+nfc_adapter_update_power_busy(
+    NfcAdapter* self,
+    gboolean was_busy)
+{
+    if (nfc_adapter_power_busy(self) != was_busy) {
+        GDEBUG("%s power transition %s", self->name,
+            was_busy ? "finished" : "started");
+        nfc_adapter_queue_signal(self, SIGNAL_POWER_BUSY);
+    }
+}
+
+static
+void
 nfc_adapter_update_power(
     NfcAdapter* self)
 {
     NfcAdapterClass* c = GET_THIS_CLASS(self);
     NfcAdapterPriv* priv = self->priv;
     const gboolean on = (self->power_requested && self->enabled);
-    const gboolean was_busy = priv->power_pending;
+    const gboolean was_busy = nfc_adapter_power_busy(self);
 
     /* Cancel mode change if we are about to power the whole thing off */
     if (!on && priv->mode_pending) {
@@ -403,9 +417,8 @@ nfc_adapter_update_power(
             priv->power_pending = FALSE;
         }
     }
-    if (priv->power_pending != was_busy) {
-        nfc_adapter_queue_signal(self, SIGNAL_POWER_BUSY);
-    }
+
+    nfc_adapter_update_power_busy(self, was_busy);
 }
 
 static
@@ -1092,6 +1105,19 @@ nfc_adapter_param_get(
     return G_LIKELY(self) ? GET_THIS_CLASS(self)->get_param(self, id) : NULL;
 }
 
+gboolean
+nfc_adapter_power_busy(
+    NfcAdapter* self) /* Since 1.2.8 */
+{
+    /* TRUE while a submitted power request has not completed. */
+    if (G_LIKELY(self)) {
+        NfcAdapterPriv* priv = self->priv;
+
+        return priv->power_pending || priv->ext_power_busy > 0;
+    }
+    return FALSE;
+}
+
 gulong
 nfc_adapter_add_target_presence_handler(
     NfcAdapter* self,
@@ -1160,14 +1186,6 @@ nfc_adapter_add_host_removed_handler(
 {
     return (G_LIKELY(self) && G_LIKELY(func)) ? g_signal_connect(self,
         SIGNAL_HOST_REMOVED_NAME, G_CALLBACK(func), user_data) : 0;
-}
-
-/* TRUE while a submitted power request has not completed. */
-gboolean
-nfc_adapter_power_busy(
-    NfcAdapter* self) /* Since 1.2.8 */
-{
-    return self && self->priv->power_pending;
 }
 
 gulong
@@ -1292,9 +1310,11 @@ nfc_adapter_power_notify(
         NfcAdapterPriv* priv = self->priv;
 
         if (was_requested && priv->power_pending) {
+            const gboolean was_busy = nfc_adapter_power_busy(self);
+
             /* Request has completed */
             priv->power_pending = FALSE;
-            nfc_adapter_queue_signal(self, SIGNAL_POWER_BUSY);
+            nfc_adapter_update_power_busy(self, was_busy);
         }
         if (self->powered != on) {
             self->powered = on;
@@ -1327,6 +1347,22 @@ nfc_adapter_param_change_notify(
         g_signal_emit(self, nfc_adapter_signals[SIGNAL_PARAM_CHANGED],
             g_quark_from_static_string(nfc_adapter_param_names[id]), id);
         g_object_unref(self);
+    }
+}
+
+void
+nfc_adapter_power_busy_notify(
+    NfcAdapter* self,
+    int change) /* Since 1.2.12 */
+{
+    if (G_LIKELY(self)) {
+        NfcAdapterPriv* priv = self->priv;
+        const gboolean was_busy = nfc_adapter_power_busy(self);
+
+        priv->ext_power_busy += change;
+        GDEBUG("External power busy %d", priv->ext_power_busy);
+        nfc_adapter_update_power_busy(self, was_busy);
+        nfc_adapter_emit_pending_signals(self);
     }
 }
 
